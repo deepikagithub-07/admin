@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Probe Details</title>
+  <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+  <style>
+    /* Small extra styles for the info panel on the probe page */
+    .probe-info-panel { display:flex; flex-direction:column; gap:10px; margin-top:12px; }
+    .info-row { display:flex; gap:12px; align-items:center; justify-content:space-between; background:linear-gradient(145deg,#071018,#071018); padding:.65rem .9rem; border-radius:12px; border:1px solid rgba(255,255,255,.03); }
+    .info-left { display:flex; gap:.9rem; align-items:center; min-width:0; }
+    .info-icon { width:36px; height:36px; display:inline-grid; place-items:center; border-radius:10px; background:linear-gradient(180deg, rgba(255,255,255,0.02), rgba(255,255,255,0.01)); box-shadow:0 8px 20px rgba(0,0,0,.6); }
+    .info-title { font-size:.78rem; color:var(--text-muted); }
+    .info-value { font-weight:600; font-size:.95rem; color:var(--text-main); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:260px; }
+    .status-pill { padding:.25rem .65rem; border-radius:999px; display:inline-flex; gap:.45rem; align-items:center; font-weight:600; font-size:.88rem; }
+    .meta-small { font-size:.78rem; color:var(--text-muted); }
+
+    .control-row { display:flex; gap:.6rem; align-items:center; margin-top:10px; }
+
+    /* responsive tweaks */
+    @media (max-width:900px){
+      .probe-main { grid-template-columns: 1fr; }
+      .info-value { max-width:160px; }
+    }
+  </style>
+</head>
+<body>
+  <header class="app-header">
+    <div class="logo">
+      <span class="logo-dot"></span>
+      <span class="logo-text">Probe Details</span>
+    </div>
+    <div class="header-actions">
+      <button id="backToDashboard" class="btn btn-secondary" title="Back to dashboard">← Back</button>
+    </div>
+  </header>
+
+  <main class="app-main probe-main">
+    <section class="probe-detail-card" aria-live="polite">
+      <div style="display:flex;gap:12px;align-items:center;justify-content:space-between;">
+        <div>
+          <h1 id="probeTitle" class="probe-title">Probe</h1>
+          <p id="probeSubtitle" class="probe-subtitle">Monitoring geophone activity for this location.</p>
+        </div>
+
+        <div style="text-align:right">
+          <div id="probeIdBadge" class="status-pill" style="background:linear-gradient(90deg,var(--bg-elevated),#071018); color:var(--text-main);">ID • —</div>
+          <div style="margin-top:8px" id="detectedLabel" class="meta-small">Status: <strong id="detectedText">Not Detected</strong></div>
+        </div>
+      </div>
+
+      <div class="probe-detail-status" style="margin-top:12px;">
+        <span class="label">Current Status:</span>
+        <span id="probeStatusBadge" class="status-badge status-idle">Not Detected</span>
+      </div>
+
+      <div class="control-row">
+        <button id="navigateBtn" class="btn btn-primary" title="Open navigation">Navigate</button>
+        <button id="locateBtn" class="btn btn-secondary" title="Locate me">Locate Me</button>
+        <button id="buzzerBtn" class="btn btn-alert" title="Trigger buzzer">Trigger Buzzer</button>
+      </div>
+
+      <div class="probe-info-panel" aria-hidden="false">
+        <div class="info-row">
+          <div class="info-left">
+            <div class="info-icon" aria-hidden="true">
+              <!-- map pin icon -->
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7z" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"></path>
+                <circle cx="12" cy="9" r="2.3" fill="currentColor"></circle>
+              </svg>
+            </div>
+            <div>
+              <div class="info-title">Location</div>
+              <div id="locationName" class="info-value">Waiting for coordinates…</div>
+            </div>
+          </div>
+          <div class="meta-small" id="locAccuracy">—</div>
+        </div>
+
+        <div class="info-row">
+          <div class="info-left">
+            <div class="info-icon" aria-hidden="true">
+              <!-- coordinates icon -->
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8L12 21l-8.1-5.7A8.38 8.38 0 0 1 3 11.5C3 6.81 7.03 3 12 3s9 3.81 9 8.5z" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"></path>
+                <path d="M12 12.5a1 1 0 1 0 0-2 1 1 0 0 0 0 2z" fill="currentColor"></path>
+              </svg>
+            </div>
+            <div>
+              <div class="info-title">Latitude / Longitude</div>
+              <div style="display:flex;gap:8px;align-items:center;">
+                <div id="latVal" class="info-value">—</div>
+                <div id="lngVal" class="info-value">—</div>
+              </div>
+            </div>
+          </div>
+          <div class="meta-small">Coords</div>
+        </div>
+
+        <div class="info-row">
+          <div class="info-left">
+            <div class="info-icon" aria-hidden="true">
+              <!-- id badge icon -->
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <rect x="3" y="4" width="18" height="16" rx="2" stroke="currentColor" stroke-width="1.2"></rect>
+                <circle cx="9" cy="10" r="2" fill="currentColor"></circle>
+                <path d="M15 8v6" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"></path>
+              </svg>
+            </div>
+            <div>
+              <div class="info-title">Probe ID</div>
+              <div id="probeId" class="info-value">—</div>
+            </div>
+          </div>
+          <div class="meta-small">Device</div>
+        </div>
+
+      </div>
+
+    </section>
+
+    <section class="map-section">
+      <h2 class="map-title">Probe Location Map</h2>
+      <p class="map-subtitle">Live map (Leaflet)</p>
+
+      <div class="map-wrapper">
+        <div id="mapFrameContainer" style="height:360px; border:1px solid rgba(255,255,255,0.04)"></div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="app-footer">
+    <span>Navigation & Buzzer controls are frontend stubs for ESP32 integration.</span>
+  </footer>
+
+  <script src="probe.js"></script>
+</body>
+</html>

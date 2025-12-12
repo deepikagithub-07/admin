@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Admin — Probe Control</title>
+  <link rel="stylesheet" href="styles.css" />
+  <style>
+    /* small admin tweaks */
+    .admin-panel { max-width:720px; margin:24px auto; padding:18px; }
+    .admin-row { display:flex; gap:12px; align-items:center; justify-content:space-between; margin-bottom:12px; }
+    .admin-row .label { font-weight:600; }
+  </style>
+</head>
+<body>
+  <header class="app-header">
+    <div class="logo">
+      <span class="logo-dot"></span>
+      <span class="logo-text">Admin Panel (Secret)</span>
+    </div>
+  </header>
+
+  <main class="app-main admin-panel">
+    <section class="status-panel">
+      <h1 class="panel-title">Admin Controls — Probe Overrides</h1>
+      <p class="panel-subtitle">Use these buttons to manually set the dashboard status and broadcast a detection directly to the probe page (no ESP32 round-trip required).</p>
+
+      <div class="admin-row">
+        <div>
+          <div class="label">Probe 1</div>
+          <div class="meta-label">Current override: <span id="adminProbe1Status">none</span></div>
+        </div>
+        <div>
+          <button id="p1Activate" class="btn btn-primary">Activate</button>
+          <button id="p1Deactivate" class="btn btn-secondary">Deactivate</button>
+          <button id="p1Clear" class="btn btn-alert">Clear</button>
+        </div>
+      </div>
+
+      <div class="admin-row">
+        <div>
+          <div class="label">Probe 2</div>
+          <div class="meta-label">Current override: <span id="adminProbe2Status">none</span></div>
+        </div>
+        <div>
+          <button id="p2Activate" class="btn btn-primary">Activate</button>
+          <button id="p2Deactivate" class="btn btn-secondary">Deactivate</button>
+          <button id="p2Clear" class="btn btn-alert">Clear</button>
+        </div>
+      </div>
+
+      <p class="info-text">Open this page discreetly during your demo to control what the audience sees on the dashboard and probe pages.</p>
+    </section>
+  </main>
+
+  <footer class="app-footer">
+    <span>Admin controls call ESP32-A directly: http://192.168.4.1/fakeStatus (optional) and broadcast to probe pages.</span>
+  </footer>
+
+  <script>
+  // ----- Config -----
+  const ESP32_A_BASE = "http://192.168.4.1"; // update if different
+  const SAMPLE_COORDS = { lat: 11.3412, lng: 77.7276 }; // Banari Amman College example
+  const DEFAULT_TIMEOUT_MS = 10000;
+
+  // ----- Helpers: broadcast with fallbacks -----
+  function broadcastPayload(payload) {
+    // Primary: BroadcastChannel
+    try {
+      if ('BroadcastChannel' in window) {
+        const bc = new BroadcastChannel('probe-channel');
+        bc.postMessage(payload);
+        bc.close();
+        return;
+      }
+    } catch (e) {
+      console.warn('BroadcastChannel failed:', e);
+    }
+
+    // Fallback: postMessage to named window (if we opened it)
+    try {
+      const win = window.open('', `probe${payload.probe}`);
+      if (win && !win.closed) {
+        win.postMessage(payload, window.location.origin);
+        return;
+      }
+    } catch (e) {
+      // ignore
+    }
+
+    // Final fallback: localStorage event (other tabs will receive 'storage' event)
+    try {
+      localStorage.setItem('probe_event', JSON.stringify(payload));
+      // remove immediately so it's not persistent
+      localStorage.removeItem('probe_event');
+    } catch (e) {
+      console.warn('localStorage fallback failed', e);
+    }
+  }
+
+  // small helper to do a fetch with timeout and return parsed json (or undefined on failure)
+  async function fetchJsonWithTimeout(url, opts = {}, timeout = DEFAULT_TIMEOUT_MS) {
+    const controller = new AbortController();
+    const id = setTimeout(() => controller.abort(), timeout);
+    try {
+      const res = await fetch(url, Object.assign({}, opts, { signal: controller.signal }));
+      clearTimeout(id);
+      if (!res.ok) {
+        const text = await res.text().catch(()=>'');
+        throw new Error(`HTTP ${res.status} ${text}`);
+      }
+      // try parse; if not JSON, return text
+      const ctype = res.headers.get('content-type') || '';
+      if (ctype.includes('application/json')) {
+        return await res.json().catch(()=>undefined);
+      } else {
+        return await res.text().catch(()=>undefined);
+      }
+    } catch (e) {
+      clearTimeout(id);
+      console.warn('fetchJsonWithTimeout error', e);
+      return undefined;
+    }
+  }
+
+  // ----- Build detection payload and call ESP32 + buzzer ----- 
+  async function sendDetection(probe, opts = {}) {
+    // opts: { sendToESP: boolean, triggerBuzzer: boolean, lat, lng, vibrations, status }
+    const payload = {
+      type: 'probe-event',
+      probe: probe,
+      id: `P0${probe}`,
+      status: opts.status || 'detected',
+      lat: opts.lat ?? SAMPLE_COORDS.lat,
+      lng: opts.lng ?? SAMPLE_COORDS.lng,
+      vibrations: opts.vibrations ?? 42,
+      ts: Date.now()
+    };
+
+    // 1) update ESP32 override (best-effort)
+    if (opts.sendToESP !== false) {
+      try {
+        const qs = `?probe=${probe}&status=${payload.status}`;
+        await fetchJsonWithTimeout(`${ESP32_A_BASE}/fakeStatus${qs}`, { method: 'GET' });
+        // ignore returned json for now; UI will reflect broadcast
+      } catch (e) {
+        console.warn('ESP32 fakeStatus failed:', e);
+      }
+    }
+
+    // 2) trigger buzzer + LED on the device (best-effort)
+    // default: trigger buzzer when status is 'detected' or opts.triggerBuzzer === true
+    const shouldBuzz = (payload.status === 'detected') || (opts.triggerBuzzer === true);
+    if (shouldBuzz) {
+      const buzzPath = (probe === 1) ? '/buzzA' : '/buzzB';
+      try {
+        // call buzzer endpoint (ESP32 should also toggle LED if firmware wired that way)
+        await fetchJsonWithTimeout(`${ESP32_A_BASE}${buzzPath}`, { method: 'GET' });
+      } catch (e) {
+        // don't block broadcast; just warn
+        console.warn('buzzer call failed', e);
+      }
+    }
+
+    // 3) broadcast directly to probe pages
+    broadcastPayload(payload);
+
+    // 4) UI feedback
+    alert(`Broadcasted event for Probe ${probe}: ${JSON.stringify(payload)}`);
+  }
+
+  function updateUI(j) {
+    const p1 = document.getElementById('adminProbe1Status');
+    const p2 = document.getElementById('adminProbe2Status');
+    p1.textContent = (j && j.probe1_override) ? j.probe1_override : 'none';
+    p2.textContent = (j && j.probe2_override) ? j.probe2_override : 'none';
+  }
+
+  // ----- Wire buttons ----- 
+  document.addEventListener('DOMContentLoaded', () => {
+    document.getElementById('p1Activate').addEventListener('click', () => sendDetection(1, { sendToESP: true, triggerBuzzer: true, status: 'detected' }));
+    document.getElementById('p1Deactivate').addEventListener('click', () => sendDetection(1, { sendToESP: true, triggerBuzzer: false, status: 'not-detected' }));
+    document.getElementById('p1Clear').addEventListener('click', () => sendDetection(1, { sendToESP: true, triggerBuzzer: false, status: 'clear' }));
+
+    document.getElementById('p2Activate').addEventListener('click', () => sendDetection(2, { sendToESP: true, triggerBuzzer: true, status: 'detected' }));
+    document.getElementById('p2Deactivate').addEventListener('click', () => sendDetection(2, { sendToESP: true, triggerBuzzer: false, status: 'not-detected' }));
+    document.getElementById('p2Clear').addEventListener('click', () => sendDetection(2, { sendToESP: true, triggerBuzzer: false, status: 'clear' }));
+
+    // initial read of ESP32 overrides (best-effort)
+    fetchJsonWithTimeout(`${ESP32_A_BASE}/getStatus`).then(updateUI).catch(()=>{});
+  });
+  </script>
+</body>
+</html>
